@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: teradrive
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STREAM_TOKEN_SECRET
+        generateValue: true
+      # Supabase (Auth + Postgres + Realtime). The VITE_ keys are inlined into the
+      # client at build time, so they MUST be present during `npm run build`.
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      # Server-only privileged key (never sent to the browser). Required for the
+      # admin "delete user" feature (purges Auth account + rows).
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET_NAME
+        sync: false
+      - key: R2_PRESIGNED_UPLOADS
+        value: "false"
+      - key: PAYOZA_BASE_URL
+        value: https://payoza.onrender.com
+      - key: PAYOZA_WEBSITE_ID
+        sync: false
+      - key: PAYOZA_API_KEY
+        sync: false
+      - key: PAYOZA_WEBHOOK_SECRET
+        sync: false
+      # Admin access is granted via a service-role-only Supabase app_metadata
+      # claim (app_metadata.role = "admin"), NOT by email. See supabase/schema.sql
+      # for the one-time grant statement. The passcode is a required second factor.
+      - key: ADMIN_PASSCODE
+        sync: false
+      # Shared secret for the Partner Provisioning API (/api/partner/*). A trusted
+      # external app (e.g. Build Studio) sends it as X-Partner-Key to auto-create
+      # TeraDrive accounts + API keys for its own users. Leave unset to disable.
+      - key: PARTNER_API_SECRET
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false

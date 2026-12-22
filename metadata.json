@@ -1,0 +1,6 @@
+{
+  "name": "TeraDrive",
+  "description": "Full-stack cloud storage and file sharing workspace with 15 GB free starter up to 1 TB plans, HTTP range video streaming, passcode-protected share links, folder management, and external storage API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
