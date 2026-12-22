@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-type AuthMode = 'signin' | 'signup' | 'reset';
+export type AuthMode = 'signin' | 'signup' | 'reset' | 'newPassword';
 
 interface AuthModalProps {
   open: boolean;
@@ -42,10 +42,21 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Keep the visible step in sync with the requested mode (e.g. a recovery
+  // link opening the "set a new password" screen while the modal is mounted).
+  useEffect(() => {
+    if (!open) return;
+    setMode(initialMode);
+    setError(null);
+    setNotice(null);
+    setBusy(false);
+  }, [open, initialMode]);
 
   if (!open) return null;
 
@@ -53,6 +64,33 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
     e.preventDefault();
     setError(null);
     setNotice(null);
+
+    if (mode === 'newPassword') {
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const { error: updateError } = await supabase.auth.updateUser({ password });
+        if (updateError) throw updateError;
+        // Drop the one-time recovery token from the URL so it cannot be replayed.
+        window.history.replaceState(null, '', window.location.pathname);
+        setPassword('');
+        setConfirmPassword('');
+        setNotice('Your password has been updated. You are now signed in.');
+      } catch (err) {
+        setError(mapAuthError(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setError('Please enter your email address.');
@@ -62,7 +100,9 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
     setBusy(true);
     try {
       if (mode === 'reset') {
-        const { error: resetError } = await supabase.auth.resetPasswordForEmail(trimmedEmail);
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+          redirectTo: window.location.origin,
+        });
         if (resetError) throw resetError;
         setNotice(`Password reset instructions have been sent to ${trimmedEmail}.`);
       } else if (mode === 'signup') {
@@ -115,7 +155,9 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
                 ? 'Sign in to TeraDrive'
                 : mode === 'signup'
                   ? 'Create your TeraDrive account'
-                  : 'Reset your password'}
+                  : mode === 'newPassword'
+                    ? 'Set a new password'
+                    : 'Reset your password'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               1 GB free cloud storage with encrypted file sharing
@@ -149,25 +191,27 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Email address
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
+            {mode !== 'newPassword' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Email address
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            )}
 
             {mode !== 'reset' && (
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Password
+                    {mode === 'newPassword' ? 'New password' : 'Password'}
                   </label>
                   {mode === 'signin' && (
                     <button
@@ -186,7 +230,7 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                    placeholder={mode === 'newPassword' ? 'Enter your new password' : mode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
                     className="w-full pl-3 pr-10 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <button
@@ -198,6 +242,23 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
                     {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {mode === 'newPassword' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Confirm new password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
               </div>
             )}
 
@@ -214,45 +275,59 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
-            >
-              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              {mode === 'signin'
-                ? 'Sign in'
-                : mode === 'signup'
-                  ? 'Create account'
-                  : 'Send reset link'}
-            </button>
+            {mode === 'newPassword' && notice ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors cursor-pointer"
+              >
+                Continue to TeraDrive
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+              >
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                {mode === 'signin'
+                  ? 'Sign in'
+                  : mode === 'signup'
+                    ? 'Create account'
+                    : mode === 'newPassword'
+                      ? 'Update password'
+                      : 'Send reset link'}
+              </button>
+            )}
           </form>
 
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
-            {mode === 'signin' ? (
-              <>
-                Don&apos;t have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signup')}
-                  className="text-blue-600 dark:text-blue-400 font-medium hover:underline cursor-pointer"
-                >
-                  Create one
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signin')}
-                  className="text-blue-600 dark:text-blue-400 font-medium hover:underline cursor-pointer"
-                >
-                  Sign in
-                </button>
-              </>
-            )}
-          </div>
+          {mode !== 'newPassword' && (
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
+              {mode === 'signin' ? (
+                <>
+                  Don&apos;t have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signup')}
+                    className="text-blue-600 dark:text-blue-400 font-medium hover:underline cursor-pointer"
+                  >
+                    Create one
+                  </button>
+                </>
+              ) : (
+                <>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="text-blue-600 dark:text-blue-400 font-medium hover:underline cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

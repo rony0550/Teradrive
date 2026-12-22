@@ -16,7 +16,7 @@ import { Loader2, ShieldAlert } from 'lucide-react';
 import type { AppUser as User, Language, ThemeMode, UserProfile } from './lib/types';
 import { FREE_QUOTA_BYTES } from './lib/plans';
 import { getTranslations } from './lib/i18n';
-import { AuthModal } from './components/AuthModal';
+import { AuthModal, type AuthMode } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { DriveWorkspace } from './components/DriveWorkspace';
@@ -43,6 +43,7 @@ export default function App() {
   const [emailVerified, setEmailVerified] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const [adminRouteCheck, setAdminRouteCheck] = useState<{
     checkedUid: string | null;
@@ -86,13 +87,18 @@ export default function App() {
       setEmailVerified(Boolean(data.session?.user));
       setAuthReady(true);
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(toAppUser(session?.user));
       setEmailVerified(Boolean(session?.user));
       if (!session?.user) {
         setProfile(null);
       }
       setAuthReady(true);
+      // User arrived from a "reset password" email link: ask for a new password.
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthMode('newPassword');
+        setAuthModalOpen(true);
+      }
     });
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -308,7 +314,11 @@ export default function App() {
 
       <AuthModal
         open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
+        initialMode={authMode}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthMode('signin');
+        }}
       />
     </ErrorBoundary>
   );
