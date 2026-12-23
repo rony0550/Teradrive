@@ -48,24 +48,13 @@ export function LandingPage({
       <header className="w-full border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-[#0B0F19]/85 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Brand wordmark */}
-          <a
-            href="/"
-            className="inline-flex items-center gap-2.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-          >
-            <svg
-              className="w-7 h-7 text-blue-600 dark:text-blue-500 shrink-0"
-              viewBox="0 0 28 28"
-              fill="none"
-              aria-hidden="true"
-            >
-              <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" fillOpacity="0.12" />
-              <path
-                d="M9.5 18.5h9a3.2 3.2 0 0 0 .45-6.37A4.8 4.8 0 0 0 9.8 10.6a3.5 3.5 0 0 0-.3 7.9Z"
-                fill="currentColor"
-              />
-              <path d="M9.5 21h9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" opacity="0.55" />
-            </svg>
-            <span>{t.appName}</span>
+          <a href="/" aria-label={t.appName} className="inline-flex shrink-0 items-center">
+            <img
+              src="/brand/teradrive-wordmark.png"
+              alt="TeraDrive — Store, Backup, Access Anywhere"
+              className="h-12 w-auto max-w-[220px] rounded-lg bg-white px-1 py-0.5 object-contain"
+              draggable={false}
+            />
           </a>
 
           {/* Zone 2: Concise single-line nav links (4 links) */}

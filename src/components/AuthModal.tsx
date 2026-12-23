@@ -149,19 +149,27 @@ export function AuthModal({ open, onClose, initialMode = 'signin' }: AuthModalPr
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#0F1624] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-              {mode === 'signin'
-                ? 'Sign in to TeraDrive'
-                : mode === 'signup'
-                  ? 'Create your TeraDrive account'
-                  : mode === 'newPassword'
-                    ? 'Set a new password'
-                    : 'Reset your password'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              1 GB free cloud storage with encrypted file sharing
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <img
+              src="/brand/teradrive-icon.png"
+              alt=""
+              className="h-10 w-10 shrink-0 rounded-lg object-cover object-[75%_center]"
+              draggable={false}
+            />
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                {mode === 'signin'
+                  ? 'Sign in to TeraDrive'
+                  : mode === 'signup'
+                    ? 'Create your TeraDrive account'
+                    : mode === 'newPassword'
+                      ? 'Set a new password'
+                      : 'Reset your password'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                1 GB free cloud storage with encrypted file sharing
+              </p>
+            </div>
           </div>
           <button
             type="button"

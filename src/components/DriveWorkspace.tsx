@@ -14,6 +14,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from '../lib/db';
@@ -131,6 +132,15 @@ interface DriveWorkspaceProps {
 
 const CATEGORIES: FileCategory[] = ['image', 'video', 'audio', 'document', 'code', 'archive', 'other'];
 
+interface ApiDriveFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  category: FileCategory;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 export function DriveWorkspace({
   user,
   profile,
@@ -164,6 +174,7 @@ export function DriveWorkspace({
   // Firestore data
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [files, setFiles] = useState<FileItem[]>([]);
+  const [apiDriveFiles, setApiDriveFiles] = useState<FileItem[]>([]);
   const [shares, setShares] = useState<ShareLink[]>([]);
   const [folderShares, setFolderShares] = useState<FolderShare[]>([]);
   const [ownedCollabs, setOwnedCollabs] = useState<Collaborator[]>([]);
@@ -537,10 +548,65 @@ export function DriveWorkspace({
     };
   }, [user.email, user.emailVerified, user.uid]);
 
+  // Include files uploaded through the Developer API in the user's drive views.
+  useEffect(() => {
+    let cancelled = false;
+    const refreshApiFiles = async () => {
+      try {
+        const token = await getAuthToken();
+        const response = await fetch('/api/developer/keys', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as { apiFiles?: ApiDriveFile[] };
+        const list = Array.isArray(data.apiFiles)
+          ? data.apiFiles
+              .filter((file) => typeof file.id === 'string' && typeof file.name === 'string')
+              .map((file): FileItem => {
+                const parsedDate = new Date(file.createdAt);
+                const timestamp = Timestamp.fromDate(
+                  Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate
+                );
+                return {
+                  id: `api_${file.id}`,
+                  name: file.name,
+                  originalName: file.name,
+                  folderId: 'root',
+                  ownerId: user.uid,
+                  mimeType: file.mimeType,
+                  category: file.category,
+                  sizeBytes: file.sizeBytes,
+                  storageKey: file.id,
+                  isStarred: false,
+                  isTrashed: false,
+                  hasActiveShare: false,
+                  isApiFile: true,
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                };
+              })
+          : [];
+        if (!cancelled) setApiDriveFiles(list);
+      } catch {
+        // Keep the latest successful API file list on transient failures.
+      }
+    };
+
+    void refreshApiFiles();
+    const timer = window.setInterval(() => void refreshApiFiles(), 30_000);
+    window.addEventListener('focus', refreshApiFiles);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshApiFiles);
+    };
+  }, [user.uid]);
+
   // Fetch stream tokens whenever files or sharedWithMe change (batches up to 60 missing keys)
   useEffect(() => {
     const allKeys = [
       ...files.map((f) => f.storageKey),
+      ...apiDriveFiles.map((f) => f.storageKey),
       ...sharedWithMe.map((c) => c.storageKey),
     ];
     const missing = Array.from(new Set(allKeys))
@@ -569,7 +635,7 @@ export function DriveWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [files, sharedWithMe, streamTokens]);
+  }, [apiDriveFiles, files, sharedWithMe, streamTokens]);
 
   // Fetch live share stats from server when viewing Shared Links or opening Share modals
   const refreshShareStats = useCallback(async () => {
@@ -599,14 +665,18 @@ export function DriveWorkspace({
   }, [nav, shareFile, shareFolderTarget, refreshShareStats]);
 
   // Computed storage stats
-  const activeFiles = useMemo(() => files.filter((f) => !f.isTrashed), [files]);
+  const activeFiles = useMemo(
+    () => [...files.filter((f) => !f.isTrashed), ...apiDriveFiles],
+    [apiDriveFiles, files]
+  );
   const activeFolders = useMemo(() => folders.filter((f) => !f.isTrashed), [folders]);
   const trashedFiles = useMemo(() => files.filter((f) => f.isTrashed), [files]);
   const trashedFolders = useMemo(() => folders.filter((f) => f.isTrashed), [folders]);
 
   const totalUsedBytes = useMemo(
-    () => files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0),
-    [files]
+    () =>
+      [...files, ...apiDriveFiles].reduce((sum, f) => sum + (f.sizeBytes || 0), 0),
+    [apiDriveFiles, files]
   );
   const quotaBytes = useMemo(() => {
     const profileQuota = profile?.quotaBytes || 0;
@@ -700,7 +770,7 @@ export function DriveWorkspace({
         fileList = activeFiles.filter((f) => matchText(f.name));
       } else {
         fList = activeFolders.filter((f) => f.parentId === 'root').slice(0, 8);
-        fileList = [...activeFiles].slice(0, 24);
+        fileList = [...activeFiles];
       }
     } else if (nav === 'drive') {
       if (q) {
@@ -731,6 +801,9 @@ export function DriveWorkspace({
       if (sortField === 'category') return a.category.localeCompare(b.category) * mult;
       return (toMillis(a.updatedAt) - toMillis(b.updatedAt)) * mult;
     });
+    if (nav === 'home' && !q && categoryFilter === 'all') {
+      fileList = fileList.slice(0, 24);
+    }
 
     return { visibleFolders: fList, visibleFiles: fileList };
   }, [
@@ -1614,7 +1687,7 @@ export function DriveWorkspace({
 
   const handleOpenPreview = (file: FileItem) => {
     setPreviewFile(file);
-    if (file.ownerId === user.uid) {
+    if (file.ownerId === user.uid && !file.isApiFile) {
       void updateDoc(doc(db, 'files', file.id), {
         lastViewedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1744,7 +1817,10 @@ export function DriveWorkspace({
   };
 
   const visibleItemIds = useMemo(
-    () => [...visibleFolders.map((f) => f.id), ...visibleFiles.map((f) => f.id)],
+    () => [
+      ...visibleFolders.map((f) => f.id),
+      ...visibleFiles.filter((file) => !file.isApiFile).map((f) => f.id),
+    ],
     [visibleFolders, visibleFiles]
   );
 
@@ -1758,7 +1834,10 @@ export function DriveWorkspace({
   const someVisibleSelected =
     selectedVisibleCount > 0 && !allVisibleSelected;
 
-  const visibleFileIds = useMemo(() => visibleFiles.map((f) => f.id), [visibleFiles]);
+  const visibleFileIds = useMemo(
+    () => visibleFiles.filter((file) => !file.isApiFile).map((f) => f.id),
+    [visibleFiles]
+  );
   const selectedVisibleFileCount = useMemo(
     () => visibleFileIds.filter((id) => selectedIds.has(id)).length,
     [visibleFileIds, selectedIds]
@@ -2056,23 +2135,19 @@ export function DriveWorkspace({
               setNav('home');
               setCurrentFolderId('root');
             }}
-            className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white cursor-pointer min-w-0"
+            className="inline-flex items-center cursor-pointer min-w-0"
             title={t.appName}
           >
-            <svg
-              className="w-7 h-7 text-blue-600 dark:text-blue-500 shrink-0"
-              viewBox="0 0 28 28"
-              fill="none"
-              aria-hidden="true"
-            >
-              <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" fillOpacity="0.12" />
-              <path
-                d="M9.5 18.5h9a3.2 3.2 0 0 0 .45-6.37A4.8 4.8 0 0 0 9.8 10.6a3.5 3.5 0 0 0-.3 7.9Z"
-                fill="currentColor"
-              />
-              <path d="M9.5 21h9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" opacity="0.55" />
-            </svg>
-            <span className={`truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>{t.appName}</span>
+            <img
+              src={sidebarCollapsed ? '/brand/teradrive-icon.png' : '/brand/teradrive-wordmark.png'}
+              alt="TeraDrive"
+              className={
+                sidebarCollapsed
+                  ? 'h-10 w-10 shrink-0 rounded-lg object-cover object-[75%_center]'
+                  : 'h-11 w-auto max-w-[185px] shrink-0 rounded-lg bg-white px-1 py-0.5 object-contain'
+              }
+              draggable={false}
+            />
           </button>
 
           <div className={`flex items-center gap-1 shrink-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
@@ -3564,13 +3639,14 @@ export function DriveWorkspace({
                           return (
                             <div
                               key={file.id}
-                              draggable={nav !== 'trash'}
+                              draggable={nav !== 'trash' && !file.isApiFile}
                               onDragStart={(e) => handleItemDragStart(e, 'file', file.id)}
                               onDragEnd={() => {
                                 setDragOverFolderId(null);
                                 setDraggingItems(null);
                               }}
                               onContextMenu={(e) => {
+                                if (file.isApiFile) return;
                                 e.preventDefault();
                                 setInspectedTarget({ kind: 'file', id: file.id });
                                 setContextMenu({ x: e.clientX, y: e.clientY, kind: 'file', id: file.id });
@@ -3597,21 +3673,23 @@ export function DriveWorkspace({
                                   <CategoryIconBadge category={file.category} size="lg" />
                                 )}
 
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleSelect(file.id);
-                                  }}
-                                  aria-label="Select"
-                                  className={`absolute top-2.5 left-2.5 w-5 h-5 rounded-md border flex items-center justify-center transition-opacity cursor-pointer ${
-                                    isSelected
-                                      ? 'bg-blue-600 border-blue-600 text-white opacity-100'
-                                      : 'bg-white/90 dark:bg-slate-900/90 border-slate-300 dark:border-slate-600 opacity-0 group-hover:opacity-100'
-                                  }`}
-                                >
-                                  {isSelected && <Check className="w-3 h-3" />}
-                                </button>
+                                {!file.isApiFile && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleSelect(file.id);
+                                    }}
+                                    aria-label="Select"
+                                    className={`absolute top-2.5 left-2.5 w-5 h-5 rounded-md border flex items-center justify-center transition-opacity cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-blue-600 border-blue-600 text-white opacity-100'
+                                        : 'bg-white/90 dark:bg-slate-900/90 border-slate-300 dark:border-slate-600 opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3 h-3" />}
+                                  </button>
+                                )}
 
                                 {file.isStarred && (
                                   <Star
@@ -3626,6 +3704,11 @@ export function DriveWorkspace({
                                 <div>
                                   <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
                                     {file.name}
+                                    {file.isApiFile && (
+                                      <span className="ml-1.5 align-middle rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
+                                        API
+                                      </span>
+                                    )}
                                   </p>
                                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 truncate">
                                     {formatBytes(file.sizeBytes)}
@@ -3640,17 +3723,6 @@ export function DriveWorkspace({
                                         type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          setShareFile(file);
-                                        }}
-                                        className="p-1.5 rounded-md text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                        title={t.share}
-                                      >
-                                        <Share2 className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
                                           void handleDownloadFile(file);
                                         }}
                                         className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
@@ -3658,28 +3730,43 @@ export function DriveWorkspace({
                                       >
                                         <Download className="w-3.5 h-3.5" />
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setRenameTarget({ kind: 'file', id: file.id, name: file.name });
-                                        }}
-                                        className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                        title={t.rename}
-                                      >
-                                        <Edit3 className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          void handleTrashToggle('file', file.id, true);
-                                        }}
-                                        className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
-                                        title={t.moveToTrash}
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
+                                      {!file.isApiFile && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setShareFile(file);
+                                            }}
+                                            className="p-1.5 rounded-md text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                            title={t.share}
+                                          >
+                                            <Share2 className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setRenameTarget({ kind: 'file', id: file.id, name: file.name });
+                                            }}
+                                            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                            title={t.rename}
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              void handleTrashToggle('file', file.id, true);
+                                            }}
+                                            className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                                            title={t.moveToTrash}
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </>
+                                      )}
                                     </>
                                   ) : (
                                     <>
@@ -3750,13 +3837,14 @@ export function DriveWorkspace({
                               return (
                                 <tr
                                   key={file.id}
-                                  draggable={nav !== 'trash'}
+                                  draggable={nav !== 'trash' && !file.isApiFile}
                                   onDragStart={(e) => handleItemDragStart(e, 'file', file.id)}
                                   onDragEnd={() => {
                                     setDragOverFolderId(null);
                                     setDraggingItems(null);
                                   }}
                                   onContextMenu={(e) => {
+                                    if (file.isApiFile) return;
                                     e.preventDefault();
                                     setInspectedTarget({ kind: 'file', id: file.id });
                                     setContextMenu({ x: e.clientX, y: e.clientY, kind: 'file', id: file.id });
@@ -3770,21 +3858,23 @@ export function DriveWorkspace({
                                   }`}
                                 >
                                   <td className="py-2.5 px-4">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleSelect(file.id);
-                                      }}
-                                      aria-label="Select"
-                                      className={`w-4 h-4 rounded border flex items-center justify-center cursor-pointer ${
-                                        isSelected
-                                          ? 'bg-blue-600 border-blue-600 text-white'
-                                          : 'border-slate-300 dark:border-slate-600'
-                                      }`}
-                                    >
-                                      {isSelected && <Check className="w-3 h-3" />}
-                                    </button>
+                                    {!file.isApiFile && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleSelect(file.id);
+                                        }}
+                                        aria-label="Select"
+                                        className={`w-4 h-4 rounded border flex items-center justify-center cursor-pointer ${
+                                          isSelected
+                                            ? 'bg-blue-600 border-blue-600 text-white'
+                                            : 'border-slate-300 dark:border-slate-600'
+                                        }`}
+                                      >
+                                        {isSelected && <Check className="w-3 h-3" />}
+                                      </button>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-4">
                                     <div className="flex items-center gap-3 min-w-0">
@@ -3792,6 +3882,11 @@ export function DriveWorkspace({
                                       <span className="font-medium text-slate-900 dark:text-white truncate max-w-[260px]">
                                         {file.name}
                                       </span>
+                                      {file.isApiFile && (
+                                        <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
+                                          API
+                                        </span>
+                                      )}
                                       {file.isStarred && (
                                         <Star className="w-3.5 h-3.5 text-amber-400 shrink-0" fill="currentColor" />
                                       )}
@@ -3814,17 +3909,6 @@ export function DriveWorkspace({
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              setShareFile(file);
-                                            }}
-                                            className="p-1.5 rounded-md text-slate-500 hover:text-blue-600 cursor-pointer"
-                                            title={t.share}
-                                          >
-                                            <Share2 className="w-4 h-4" />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
                                               void handleDownloadFile(file);
                                             }}
                                             className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
@@ -3832,17 +3916,32 @@ export function DriveWorkspace({
                                           >
                                             <Download className="w-4 h-4" />
                                           </button>
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              void handleTrashToggle('file', file.id, true);
-                                            }}
-                                            className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 cursor-pointer"
-                                            title={t.moveToTrash}
-                                          >
-                                            <Trash2 className="w-4 h-4" />
-                                          </button>
+                                          {!file.isApiFile && (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setShareFile(file);
+                                                }}
+                                                className="p-1.5 rounded-md text-slate-500 hover:text-blue-600 cursor-pointer"
+                                                title={t.share}
+                                              >
+                                                <Share2 className="w-4 h-4" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  void handleTrashToggle('file', file.id, true);
+                                                }}
+                                                className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 cursor-pointer"
+                                                title={t.moveToTrash}
+                                              >
+                                                <Trash2 className="w-4 h-4" />
+                                              </button>
+                                            </>
+                                          )}
                                         </>
                                       ) : (
                                         <>
@@ -4164,10 +4263,12 @@ export function DriveWorkspace({
           onSelectFile={handleOpenPreview}
           onDownload={handleDownloadFile}
           onShare={(f) => {
-            if (f.ownerId === user.uid) setShareFile(f);
+            if (f.ownerId === user.uid && !f.isApiFile) setShareFile(f);
           }}
           onToggleStar={(f) => {
-            if (f.ownerId === user.uid) void handleToggleStar('file', f.id, f.isStarred);
+            if (f.ownerId === user.uid && !f.isApiFile) {
+              void handleToggleStar('file', f.id, f.isStarred);
+            }
           }}
         />
       )}

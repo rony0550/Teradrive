@@ -21,7 +21,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { getAuthToken } from '../lib/supabase';
+import { getAuthToken, supabase } from '../lib/supabase';
 import { formatBytes, formatDate, formatShortDate } from '../lib/types';
 
 interface CustomerUsageResponse {
@@ -144,15 +144,30 @@ export function UsageBillingView({
         setError('Please sign in again to view your usage.');
         return;
       }
-      const resp = await fetch('/api/me/usage', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const fetchUsage = (accessToken: string) =>
+        fetch('/api/me/usage', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+      let resp = await fetchUsage(token);
+      if (resp.status === 401) {
+        const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+        const refreshedToken = refreshed.session?.access_token;
+        if (refreshError || !refreshedToken) {
+          throw new Error('Your session expired. Please sign in again.');
+        }
+        resp = await fetchUsage(refreshedToken);
+      }
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }
       setData((await resp.json()) as CustomerUsageResponse);
-    } catch {
-      setError('Could not load your usage and billing details. Please try again.');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : '';
+      setError(
+        message === 'Your session expired. Please sign in again.'
+          ? message
+          : `Could not load your usage and billing details. Please try again.${message ? ` (${message})` : ''}`
+      );
     } finally {
       setLoading(false);
     }

@@ -33,9 +33,12 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#0B0F19] px-6">
           <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center">
-            <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100 mb-3">
-              TeraDrive
-            </h1>
+            <img
+              src="/brand/teradrive-wordmark.png"
+              alt="TeraDrive"
+              className="h-12 w-auto max-w-[220px] rounded-lg bg-white px-1 py-0.5 object-contain mx-auto mb-4"
+              draggable={false}
+            />
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-6 leading-relaxed">
               {friendly}
             </p>

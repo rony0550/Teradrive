@@ -93,6 +93,7 @@ export interface FileItem {
   isStarred: boolean;
   isTrashed: boolean;
   hasActiveShare: boolean;
+  isApiFile?: boolean;
   trashedAt?: Timestamp;
   lastViewedAt?: Timestamp;
   createdAt?: Timestamp;

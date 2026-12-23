@@ -119,14 +119,15 @@ console.log('CDN URL:', file.cdnUrl, 'Stream URL:', file.streamUrl);`;
               e.preventDefault();
               onNavigate('/');
             }}
-            className="inline-flex items-center gap-2.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            aria-label="TeraDrive"
+            className="inline-flex shrink-0 items-center"
           >
-            <svg className="w-7 h-7 text-blue-600 dark:text-blue-500 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-              <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" fillOpacity="0.12" />
-              <path d="M9.5 18.5h9a3.2 3.2 0 0 0 .45-6.37A4.8 4.8 0 0 0 9.8 10.6a3.5 3.5 0 0 0-.3 7.9Z" fill="currentColor" />
-              <path d="M9.5 21h9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" opacity="0.55" />
-            </svg>
-            <span>TeraDrive</span>
+            <img
+              src="/brand/teradrive-wordmark.png"
+              alt="TeraDrive — Store, Backup, Access Anywhere"
+              className="h-12 w-auto max-w-[220px] rounded-lg bg-white px-1 py-0.5 object-contain"
+              draggable={false}
+            />
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
